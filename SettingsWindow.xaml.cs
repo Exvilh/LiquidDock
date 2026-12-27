@@ -107,6 +107,8 @@ public partial class SettingsWindow : Window
         Choice(g, "Aspecto", null, new[] { ("auto", "Automático"), ("light", "Claro"), ("dark", "Oscuro") }, () => C.Theme, v => C.Theme = v);
         Choice(g, "Liquid Glass", null, new[] { ("clear", "Transparente"), ("tint", "Tintado") }, () => C.Tinted ? "tint" : "clear", v => C.Tinted = v == "tint");
 
+        Choice(g, "Rendimiento", "Ahorro usa un vidrio más sencillo y menos fotogramas. Automático lo activa en equipos modestos o con ahorro de batería.", new[] { ("auto", "Automático"), ("high", "Calidad"), ("low", "Ahorro") }, () => C.Performance, v => C.Performance = v);
+
         g = Group("Elementos del Dock");
         Toggle(g, "Aplicaciones", "Abre el menú Inicio.", () => C.ShowApps, v => C.ShowApps = v);
         Toggle(g, "Descargas", null, () => C.ShowDownloads, v => C.ShowDownloads = v);
@@ -114,6 +116,9 @@ public partial class SettingsWindow : Window
 
         g = Group("Apps ancladas"); pinBox = new StackPanel(); Add(g, pinBox);
         var add = new Button { Content = "Añadir app…", Style = (Style)Resources["PushBtn"] }; add.Click += (_, _) => OpenSheet(); Add(g, Row("Para cambiar el orden, arrastra los iconos en el propio Dock.", null, add));
+
+        g = Group("Actualizaciones"); UpdateRow(g);
+        Toggle(g, "Buscar actualizaciones automáticamente", "Consulta GitHub cada pocas horas y avisa con un icono en el Dock.", () => C.CheckUpdates, v => C.CheckUpdates = v);
 
         g = Group("Sistema");
         Toggle(g, "Abrir al iniciar sesión", null, () => C.AutoStart, Hub.SetAutoStart);
@@ -123,6 +128,21 @@ public partial class SettingsWindow : Window
         var reset = new Button { Content = "Restablecer ajustes", Style = (Style)Resources["PushBtn"], Margin = new(0, 0, 8, 0), ToolTip = "Conserva tus apps ancladas" }; reset.Click += (_, _) => Reset();
         var quit = new Button { Content = "Salir de LiquidDock", Style = (Style)Resources["PushBtn"] }; quit.Click += (_, _) => Hub.Quit();
         foot.Children.Add(reset); foot.Children.Add(quit); Page.Children.Add(foot);
+    }
+    void UpdateRow(StackPanel g)
+    {
+        var b = new Button { Style = (Style)Resources["PushBtn"] }; var row = Row("LiquidDock " + Updater.Current, " ", b); var note = (TextBlock)((StackPanel)row.Children[0]).Children[1];
+        b.Click += (_, _) => { if (Updater.HasNew) _ = Task.Run(Updater.Install); else _ = Task.Run(() => Updater.Check(false)); };
+        syncs.Add(() =>
+        {
+            note.Text = Updater.State switch
+            {
+                Updater.St.Checking => "Buscando…", Updater.St.Latest => "Tienes la última versión.", Updater.St.Downloading => $"Descargando la versión {Updater.New}… {Updater.Percent / 10 * 10} %",
+                Updater.St.Installing => "Instalando… el Dock se reiniciará solo.", Updater.St.Failed => Updater.Error, _ => Updater.HasNew ? $"Hay una versión nueva: {Updater.New}." : "Las versiones nuevas se descargan de GitHub."
+            };
+            b.Content = Updater.HasNew ? "Actualizar" : "Buscar actualizaciones"; b.IsEnabled = !Updater.Working; System.Windows.Automation.AutomationProperties.SetName(b, (string)b.Content);
+        });
+        Add(g, row);
     }
     static void Reset()
     {

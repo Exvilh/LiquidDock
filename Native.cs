@@ -97,6 +97,10 @@ static class Native
     [DllImport(K, CharSet = CharSet.Unicode)] public static extern int GetApplicationUserModelId(nint h, ref uint n, StringBuilder s);
     [DllImport(K, CharSet = CharSet.Unicode)] public static extern nint GetModuleHandleW(string n);
     [DllImport(G)] public static extern bool DeleteObject(nint h);
+    [DllImport(G, CharSet = CharSet.Unicode)] public static extern nint CreateDCW(string drv, string dev, string port, nint dm);
+    [DllImport(G)] public static extern int GetDeviceCaps(nint dc, int i);
+    [DllImport(G)] public static extern bool DeleteDC(nint dc);
+    [DllImport(K)] public static extern bool GetSystemPowerStatus([Out] byte[] s);
     [DllImport(G)] public static extern int GetDIBits(nint dc, nint hbm, uint start, uint lines, byte[] bits, ref BITMAPINFOHEADER bi, uint usage);
     [DllImport(U)] public static extern nint GetDC(nint h);
     [DllImport(U)] public static extern int ReleaseDC(nint h, nint dc);

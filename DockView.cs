@@ -15,7 +15,7 @@ sealed partial class Dock
     float Depth => pos == 0 ? H - my : pos == 1 ? mx : W - mx;
     (float x, float y, float w, float h) Box(float a, float c, float la, float lc) => pos switch { 0 => (a, H - c - lc, la, lc), 1 => (c, a, lc, la), _ => (W - c - lc, a, lc, la) };
     int FirstApp { get { int k = items.FindIndex(i => i.Kind == Kind.App); return k >= 0 ? k : EndApps; } }
-    int EndApps { get { int k = items.FindIndex(i => i.Kind is Kind.Sep or Kind.Downloads or Kind.Trash); return k >= 0 ? k : items.Count; } }
+    int EndApps { get { int k = items.FindIndex(i => i.Kind is Kind.Sep or Kind.Update or Kind.Downloads or Kind.Trash); return k >= 0 ? k : items.Count; } }
 
     void Layout()
     {

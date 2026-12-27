@@ -34,16 +34,22 @@ sealed class Renderer : IDisposable
     public volatile bool BackdropDirty;
     public bool HasBackdrop => hasBackdrop;
     public long CapturedFrames, WokenFrames;
+    public volatile bool Eco, Busy;                    // modo ahorro / el dock ya se está redibujando solo
+    public bool Weak { get; private set; }             // gráfica integrada o por software
+    public bool Software { get; private set; }
+    public int Hz { get; private set; } = 60;
+    public static bool ForceSoftware;                  // diagnóstico: simula un equipo sin gráfica
+    public bool FullBackdrop;                          // diagnóstico: mantener el fondo completo
 
     ID3D11Device dev; ID3D11DeviceContext ctx; IDXGIFactory2 factory; IDXGIOutput1 output;
     IDXGISwapChain1 swap; IDXGISwapChain2 swap2; ID3D11RenderTargetView rtv; nint waitable;
     IDCompositionDevice dcomp; IDCompositionTarget target; IDCompositionVisual visual;
-    ID3D11VertexShader vs; ID3D11PixelShader psGlass, psImage, psSolid, psAdaptive, psBlurH, psBlurV;
+    ID3D11VertexShader vs; ID3D11PixelShader psGlass, psLite, psImage, psSolid, psAdaptive, psBlurH, psBlurV;
     ID3D11Buffer cb; ID3D11SamplerState smpClamp, smpIcon; ID3D11BlendState blend, noBlend; ID3D11RasterizerState raster;
     ID3D11Device capDev; ID3D11DeviceContext capCtx; ID3D11Texture2D capTex, sharedTex; IDXGIKeyedMutex capMutex, sharedMutex;   // captura en un dispositivo aparte
     Tex backdrop, blurA, blurB; ID3D11RenderTargetView blurARtv, blurBRtv;
 
-    Thread capThread; volatile bool capRun, capPaused, hasBackdrop; volatile bool forceCopy;
+    Thread capThread; volatile bool capRun, capPaused, hasBackdrop, gotFrame; volatile bool forceCopy;
     readonly ManualResetEventSlim capResume = new(true);
     int originX, originY;
     volatile int actL, actT, actR, actB;
@@ -62,8 +68,14 @@ sealed class Renderer : IDisposable
             }
             if (chosen == null) ad.Dispose();
         }
-        var levels = new[] { FeatureLevel.Level_11_1, FeatureLevel.Level_11_0 };
-        D3D11.D3D11CreateDevice(chosen, chosen != null ? DriverType.Unknown : DriverType.Hardware, DeviceCreationFlags.BgraSupport, levels, out dev, out ctx).CheckError();
+        var levels = new[] { FeatureLevel.Level_11_0, FeatureLevel.Level_10_1, FeatureLevel.Level_10_0 };     // también gráficas de hace más de 15 años
+        Weak = chosen == null || (ulong)chosen.Description1.DedicatedVideoMemory < 1UL << 30;
+        if (output != null) { nint dc = Native.CreateDCW("DISPLAY", output.Description.DeviceName, null, 0); if (dc != 0) { int hz = Native.GetDeviceCaps(dc, 116); if (hz > 1) Hz = hz; Native.DeleteDC(dc); } }
+        if (ForceSoftware || D3D11.D3D11CreateDevice(chosen, chosen != null ? DriverType.Unknown : DriverType.Hardware, DeviceCreationFlags.BgraSupport, levels, out dev, out ctx).Failure)
+        {
+            D3D11.D3D11CreateDevice((IDXGIAdapter)null, DriverType.Warp, DeviceCreationFlags.BgraSupport, levels, out dev, out ctx).CheckError();   // sin gráfica: por software
+            Weak = Software = true; output?.Dispose(); output = null;
+        }
         if (output != null)
         {
             // AcquireNextFrame bloquea su dispositivo mientras espera: por eso no puede ser el mismo que dibuja
@@ -89,9 +101,10 @@ sealed class Renderer : IDisposable
         visual.SetContent(swap); target.SetRoot(visual); dcomp.Commit();
 
         string src; using (var st = typeof(Renderer).Assembly.GetManifestResourceStream("Shaders.hlsl")) using (var rd = new StreamReader(st)) src = rd.ReadToEnd();
-        ID3D11PixelShader PS(string n) => dev.CreatePixelShader(Compiler.Compile(src, n, "Shaders.hlsl", "ps_5_0", ShaderFlags.OptimizationLevel3).Span);
-        vs = dev.CreateVertexShader(Compiler.Compile(src, "VSQuad", "Shaders.hlsl", "vs_5_0", ShaderFlags.OptimizationLevel3).Span);
-        psGlass = PS("PSGlass"); psImage = PS("PSImage"); psSolid = PS("PSSolid"); psAdaptive = PS("PSAdaptive"); psBlurH = PS("PSBlurH"); psBlurV = PS("PSBlurV");
+        string model = dev.FeatureLevel >= FeatureLevel.Level_11_0 ? "5_0" : dev.FeatureLevel == FeatureLevel.Level_10_1 ? "4_1" : "4_0";
+        ID3D11PixelShader PS(string n) => dev.CreatePixelShader(Bytecode(src, n, "ps_" + model));
+        vs = dev.CreateVertexShader(Bytecode(src, "VSQuad", "vs_" + model));
+        psGlass = PS("PSGlass"); psLite = PS("PSGlassLite"); psImage = PS("PSImage"); psSolid = PS("PSSolid"); psAdaptive = PS("PSAdaptive"); psBlurH = PS("PSBlurH"); psBlurV = PS("PSBlurV");
 
         cb = dev.CreateBuffer((uint)Marshal.SizeOf<ItemCB>(), BindFlags.ConstantBuffer, ResourceUsage.Dynamic, CpuAccessFlags.Write);
         smpClamp = dev.CreateSamplerState(SamplerDescription.LinearClamp);
@@ -109,6 +122,22 @@ sealed class Renderer : IDisposable
             capRun = true;
             capThread = new Thread(CaptureLoop) { IsBackground = true, Name = "captura", Priority = ThreadPriority.AboveNormal };
             capThread.Start();
+        }
+    }
+
+    static readonly Dictionary<string, byte[]> bytecode = new();
+    /// <summary>Compila una sola vez: comparte entre pantallas y guarda en disco para arrancar rápido.</summary>
+    static byte[] Bytecode(string src, string entry, string profile)
+    {
+        lock (bytecode)
+        {
+            string key = Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(System.Text.Encoding.UTF8.GetBytes(entry + profile + src)))[..24];
+            if (bytecode.TryGetValue(key, out var b)) return b;
+            string dir = Path.Combine(Config.Dir, "cache"), file = Path.Combine(dir, key + ".cso");
+            try { if (File.Exists(file)) { b = File.ReadAllBytes(file); if (b.Length > 32 && b[0] == 'D' && b[1] == 'X' && b[2] == 'B' && b[3] == 'C' && BitConverter.ToInt32(b, 24) == b.Length) return bytecode[key] = b; } } catch { }
+            b = Compiler.Compile(src, entry, "Shaders.hlsl", profile, ShaderFlags.OptimizationLevel3).ToArray();
+            try { Directory.CreateDirectory(dir); File.WriteAllBytes(file, b); } catch { }
+            return bytecode[key] = b;
         }
     }
 
@@ -156,14 +185,14 @@ sealed class Renderer : IDisposable
                             if (Lock(capMutex, 100))
                             {
                                 capCtx.CopySubresourceRegion(capTex, 0, 0, 0, 0, tex, 0, new Box(originX, originY, 0, originX + W, originY + H, 1));
-                                capMutex.ReleaseSync(0); capCtx.Flush(); forceCopy = false; BackdropDirty = true; CapturedFrames++;
+                                capMutex.ReleaseSync(0); capCtx.Flush(); forceCopy = false; gotFrame = true; BackdropDirty = true; CapturedFrames++;
                             }
-                            if (inActive && Changed(tex)) { WokenFrames++; Wake.Set(); }
+                            if (!Busy && inActive && Changed(tex)) { WokenFrames++; Wake.Set(); }     // si ya se está animando no hace falta comparar
                         }
                     }
                 }
                 dup.ReleaseFrame();
-                Thread.Sleep(5);     // con vídeo detrás basta ~100 Hz; Windows acumula los cambios intermedios
+                Thread.Sleep(Eco ? 60 : Busy ? 14 : 5);     // Windows acumula los cambios intermedios
             }
             catch (Exception)   // cambio de modo, UAC, juego en exclusiva...: se reintenta
             {
@@ -189,7 +218,7 @@ sealed class Renderer : IDisposable
         cmpX = x; cmpY = y; cmpW = w; cmpH = h;
         capCtx.CopySubresourceRegion(cmpTex, 0, 0, 0, 0, desktop, 0, new Box(originX + x, originY + y, 0, originX + x + w, originY + y + h, 1));
         var m = capCtx.Map(cmpTex, 0, MapMode.Read, D3D11MapFlags.None); bool diff = false;
-        for (int r = 0; r < h; r++)
+        for (int r = 0; r < h; r += Eco ? 2 : 1)
         {
             var now = new ReadOnlySpan<byte>((byte*)m.DataPointer + r * (long)m.RowPitch, w * 4); var old = cmpBuf.AsSpan(r * w * 4, w * 4);
             if (!now.SequenceEqual(old)) { diff = true; now.CopyTo(old); }
@@ -210,7 +239,10 @@ sealed class Renderer : IDisposable
     {
         var m = ctx.Map(cb, MapMode.WriteDiscard); *(ItemCB*)m.DataPointer = v; ctx.Unmap(cb);
     }
-    void Quad(ItemCB v, ID3D11PixelShader ps) { Set(v); ctx.PSSetShader(ps); ctx.Draw(4, 0); }
+    void Quad(ItemCB v, ID3D11PixelShader ps)
+    {
+        if (track) { bl = Math.Min(bl, v.Rect.X); bt = Math.Min(bt, v.Rect.Y); br = Math.Max(br, v.Rect.X + v.Rect.Z); bb = Math.Max(bb, v.Rect.Y + v.Rect.W); }
+        Set(v); ctx.PSSetShader(ps); ctx.Draw(4, 0); }
     Vector4 View => new(W, H, hasBackdrop ? 1 : 0, Scale);
 
     public void Begin()
@@ -222,16 +254,9 @@ sealed class Renderer : IDisposable
         ctx.PSSetSampler(0, smpClamp);
         if (BackdropDirty)
         {
-            BackdropDirty = false;
-            if (!fixedBackdrop && sharedMutex != null && Lock(sharedMutex, 8)) { ctx.CopyResource(backdrop.T, sharedTex); sharedMutex.ReleaseSync(0); hasBackdrop = true; }
-            ctx.OMSetBlendState(noBlend);
-            var v = new ItemCB { View = new(blurA.W, blurA.H, 1, 1), Rect = new(0, 0, blurA.W, blurA.H) };
-            ctx.RSSetViewport(0, 0, blurA.W, blurA.H);
-            ctx.PSSetShaderResource(1, null);
-            ctx.PSSetShaderResource(0, null); ctx.OMSetRenderTargets(blurARtv); ctx.PSSetShaderResource(0, backdrop.Srv); Quad(v, psBlurH);
-            ctx.PSSetShaderResource(0, null); ctx.OMSetRenderTargets(blurBRtv); ctx.PSSetShaderResource(0, blurA.Srv); Quad(v, psBlurV);
-            ctx.PSSetShaderResource(0, null);
+            BackdropDirty = false; ready = false;
         }
+        (pl, pt, pr, pb) = (wl, wt, wr, wb); wl = wt = bl = bt = 1e9f; wr = wb = br = bb = -1e9f; track = true;
         ctx.OMSetRenderTargets(rtv); ctx.RSSetViewport(0, 0, W, H);
         ctx.ClearRenderTargetView(rtv, new Color4(0, 0, 0, 0));
         ctx.OMSetBlendState(blend);
@@ -240,6 +265,7 @@ sealed class Renderer : IDisposable
 
     public void DrawGlass(in Glass g)
     {
+        Backdrop(g.X, g.Y, g.X + g.W, g.Y + g.H);
         float m = g.ShadowRadius * 2 + 2 + g.ArrowW * 1.5f;
         ctx.PSSetSampler(0, smpClamp); ctx.PSSetShaderResource(0, backdrop.Srv);
         Quad(new ItemCB
@@ -248,7 +274,7 @@ sealed class Renderer : IDisposable
             Shape = new(g.X + g.W / 2, g.Y + g.H / 2, g.W / 2, g.H / 2),
             P1 = new(g.Radius, g.Bezel, g.Refraction, g.Blur), P2 = new(g.ShadowRadius, g.ShadowAlpha, g.Saturation, g.Specular),
             Tint = g.Tint, P3 = new(g.ArrowX, g.ArrowY, g.ArrowW, g.Opacity)
-        }, psGlass);
+        }, Eco ? psLite : psGlass);
     }
     public void DrawImage(Tex t, float x, float y, float w, float h, Vector4 color)
     {
@@ -261,7 +287,43 @@ sealed class Renderer : IDisposable
         ctx.PSSetSampler(0, smpClamp);
         Quad(new ItemCB { View = View, Rect = new(x - 1, y - 1, w + 2, h + 2), Color = color, Shape = new(x + w / 2, y + h / 2, w / 2, h / 2), P1 = new(radius, 0, 0, 0), Tint = tint }, adaptive ? psAdaptive : psSolid);
     }
-    public bool End() => swap.Present(1, PresentFlags.None).Success;
+    // Límites de lo dibujado: Windows solo recompone la parte que cambia, no toda la ventana
+    readonly System.Diagnostics.Stopwatch pace = System.Diagnostics.Stopwatch.StartNew();
+    bool track, presented; float bl, bt, br, bb; Vortice.RawRect lastBounds;
+    public bool End()
+    {
+        if (Software) { double ms = pace.Elapsed.TotalMilliseconds; if (ms < 28) Thread.Sleep((int)(28 - ms)); pace.Restart(); }      // sin gráfica dibuja la CPU: ~30 fps
+        int interval = Eco && !Software ? Math.Clamp((int)MathF.Round(Hz / 60f), 1, 4) : 1;      // ahorro: como mucho ~60 fps
+        var now = br > bl ? new Vortice.RawRect(Math.Clamp((int)bl - 1, 0, W - 1), Math.Clamp((int)bt - 1, 0, H - 1), Math.Clamp((int)br + 2, 1, W), Math.Clamp((int)bb + 2, 1, H)) : new Vortice.RawRect(0, 0, 1, 1);
+        track = false;
+        if (!presented) { presented = true; lastBounds = now; return swap.Present((uint)interval, PresentFlags.None).Success; }
+        var u = new Vortice.RawRect(Math.Min(now.Left, lastBounds.Left), Math.Min(now.Top, lastBounds.Top), Math.Max(now.Right, lastBounds.Right), Math.Max(now.Bottom, lastBounds.Bottom)); lastBounds = now;
+        dirtyRect[0] = u; return swap.Present1((uint)interval, PresentFlags.None, new PresentParameters { DirtyRectangles = dirtyRect }).Success;
+    }
+    readonly Vortice.RawRect[] dirtyRect = new Vortice.RawRect[1];
+
+    // El fondo se copia y desenfoca bajo demanda y solo donde hay vidrio
+    bool ready; int zl, zt, zr, zb; float wl, wt, wr, wb, pl, pt, pr, pb;
+    void Backdrop(float l, float t, float r, float b)
+    {
+        float m = 44 * Scale; l = Math.Max(0, l - m); t = Math.Max(0, t - m); r = Math.Min(W, r + m); b = Math.Min(H, b + m);
+        wl = Math.Min(wl, l); wt = Math.Min(wt, t); wr = Math.Max(wr, r); wb = Math.Max(wb, b);
+        if (ready && l >= zl - 1 && t >= zt - 1 && r <= zr + 1 && b <= zb + 1) return;
+        if (ready) { l = Math.Min(l, zl); t = Math.Min(t, zt); r = Math.Max(r, zr); b = Math.Max(b, zb); }
+        else if (pr > pl) { l = Math.Min(l, pl); t = Math.Min(t, pt); r = Math.Max(r, pr); b = Math.Max(b, pb); }      // lo que usó el fotograma anterior
+        if (FullBackdrop) { l = t = 0; r = W; b = H; }
+        zl = (int)l & ~1; zt = (int)t & ~1; zr = Math.Min(W, ((int)r + 2) & ~1); zb = Math.Min(H, ((int)b + 2) & ~1); ready = true;
+        if (zr <= zl || zb <= zt) return;
+        if (!fixedBackdrop && sharedMutex != null && Lock(sharedMutex, 8)) { ctx.CopySubresourceRegion(backdrop.T, 0, (uint)zl, (uint)zt, 0, sharedTex, 0, new Box(zl, zt, 0, zr, zb, 1)); sharedMutex.ReleaseSync(0); if (gotFrame) hasBackdrop = true; }
+        bool tr = track; track = false;
+        ctx.OMSetBlendState(noBlend); ctx.PSSetSampler(0, smpClamp); ctx.RSSetViewport(0, 0, blurA.W, blurA.H);
+        var v = new ItemCB { View = new(blurA.W, blurA.H, 1, 1), Rect = new(zl / 2, zt / 2, (zr - zl) / 2 + 1, (zb - zt) / 2 + 1) };
+        ctx.PSSetShaderResource(1, null); ctx.PSSetShaderResource(0, null);
+        ctx.OMSetRenderTargets(blurARtv); ctx.PSSetShaderResource(0, backdrop.Srv); Quad(v, psBlurH);
+        ctx.PSSetShaderResource(0, null); ctx.OMSetRenderTargets(blurBRtv); ctx.PSSetShaderResource(0, blurA.Srv); Quad(v, psBlurV);
+        ctx.PSSetShaderResource(0, null);
+        ctx.OMSetRenderTargets(rtv); ctx.RSSetViewport(0, 0, W, H); ctx.OMSetBlendState(blend); ctx.PSSetShaderResource(1, blurB.Srv); track = tr;
+    }
 
     public unsafe Tex CreateTexture(byte[] bgraPremul, int w, int h, bool mips)
     {
@@ -312,7 +374,7 @@ sealed class Renderer : IDisposable
     {
         capRun = false; capResume.Set(); capThread?.Join(2000); capThread = null;
         foreach (IDisposable d in new IDisposable[] { blurARtv, blurBRtv, backdrop, blurA, blurB, sharedMutex, sharedTex, cmpTex, capMutex, capTex, capCtx, capDev, raster, noBlend, blend, smpIcon, smpClamp, cb,
-            psBlurV, psBlurH, psAdaptive, psSolid, psImage, psGlass, vs, visual, target, dcomp, rtv, swap2, swap, output, ctx, dev, factory }) d?.Dispose();
+            psBlurV, psBlurH, psAdaptive, psSolid, psImage, psLite, psGlass, vs, visual, target, dcomp, rtv, swap2, swap, output, ctx, dev, factory }) d?.Dispose();
         if (waitable != 0) { Native.CloseHandle(waitable); waitable = 0; }
         output = null;
     }

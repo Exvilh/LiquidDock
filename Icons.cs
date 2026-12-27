@@ -120,7 +120,9 @@ static class Icons
         float hb = Body / 2f, rad = Body * .275f;
         for (int y = 0; y < Tile; y++) for (int x = 0; x < Tile; x++)
             {
-                float fx = x + .5f - Tile / 2f, fy = y + .5f - Tile / 2f, d = Sd(fx, fy, hb, rad), cov = Math.Clamp(.5f - d, 0, 1);
+                float fx = x + .5f - Tile / 2f, fy = y + .5f - Tile / 2f, ix = Math.Abs(fx), iy = Math.Abs(fy);
+                if (ix < hb - 10 && iy < hb - 10 && (ix < hb - rad || iy < hb - rad)) continue;      // interior: sin canto ni sombra que calcular
+                float d = Sd(fx, fy, hb, rad), cov = Math.Clamp(.5f - d, 0, 1);
                 int i = (y * Tile + x) * 4; float b = o[i], g = o[i + 1], r = o[i + 2];
                 if (cov > 0 && d > -9)
                 {
@@ -150,6 +152,16 @@ static class Icons
             using var br = new LinearGradientBrush(new RectangleF(x, y - 1, s, s + 2), System.Windows.Forms.ControlPaint.Light(c[i], .35f), c[i], 90f); g.FillPath(br, gp);
         }
         return b;
+    }
+
+    /// <summary>Icono «Actualizar»: flecha circular sobre azul.</summary>
+    public static Bitmap UpdateIcon()
+    {
+        var b = new Bitmap(256, 256, PixelFormat.Format32bppPArgb); using var g = Graphics.FromImage(b); g.SmoothingMode = SmoothingMode.AntiAlias;
+        using (var bg = new LinearGradientBrush(new Rectangle(0, 0, 256, 256), Color.FromArgb(76, 175, 255), Color.FromArgb(0, 98, 235), 90f)) g.FillRectangle(bg, 0, 0, 256, 256);
+        using var pen = new Pen(Color.White, 19) { StartCap = LineCap.Round }; g.DrawArc(pen, 62, 62, 132, 132, -20, 290);
+        g.TranslateTransform(128, 128); g.RotateTransform(-90); g.TranslateTransform(66, 0);
+        g.FillPolygon(Brushes.White, new PointF[] { new(-31, -4), new(31, -4), new(0, 38) }); return b;
     }
 
     /// <summary>Texto blanco sobre transparente; el color se aplica al dibujar.</summary>

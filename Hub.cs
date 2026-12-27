@@ -8,7 +8,7 @@ namespace LiquidDock;
 static class Hub
 {
     public static Config Cfg; public static Options Opt;
-    static Application app; static Dispatcher ui; static DispatcherTimer timer, saveTimer;
+    static Dispatcher ui; static DispatcherTimer timer, saveTimer;
     static readonly List<(Dock dock, Thread thread)> docks = new();
     static string signature; static DateTime rebuildAt = DateTime.MaxValue; static int failures; static DateTime failSince; static bool forceRebuild;
     static SettingsWindow settings; static EventWaitHandle openEvent;
@@ -17,25 +17,25 @@ static class Hub
     public static void Run(Config cfg, Options opt)
     {
         Cfg = cfg; Opt = opt;
-        app = new Application { ShutdownMode = ShutdownMode.OnExplicitShutdown }; ui = app.Dispatcher;
-        app.DispatcherUnhandledException += (_, e) => { Program.Log(e.Exception.ToString()); e.Handled = true; };
+        ui = Dispatcher.CurrentDispatcher;          // WPF completo solo se carga al abrir los ajustes
+        ui.UnhandledException += (_, e) => { Program.Log(e.Exception.ToString()); e.Handled = true; };
         cfg.Pins ??= Apps.ImportTaskbarPins(); cfg.Save();
         if (!opt.Test) { if (cfg.HideWindowsTaskbar) Taskbar.Hide(); Program.ApplyAutoStart(cfg.AutoStart); }
 
         if (opt.SettingsShot != null)
         {
             var w = OpenSettings(); var t = new DispatcherTimer { Interval = TimeSpan.FromSeconds(1.6) };
-            t.Tick += (_, _) => { t.Stop(); w.SaveShot(opt.SettingsShot); app.Shutdown(); }; t.Start(); app.Run(); return;
+            t.Tick += (_, _) => { t.Stop(); w.SaveShot(opt.SettingsShot); ui.InvokeShutdown(); }; t.Start(); Dispatcher.Run(); return;
         }
-        Build();
+        UpdateEco(); Build(); if (opt.Update) _ = Updater.Check(true);
         timer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(150) }; timer.Tick += (_, _) => Tick(); timer.Start();
         if (!opt.Test)
         {
             openEvent = new EventWaitHandle(false, EventResetMode.AutoReset, OpenEventName);
             ThreadPool.RegisterWaitForSingleObject(openEvent, (_, _) => ui.BeginInvoke(() => OpenSettings()), null, -1, false);
         }
-        app.Run();
-        timer.Stop(); StopAll();
+        Dispatcher.Run();
+        timer.Stop(); StopAll(); openEvent?.Dispose();
         if (!opt.Test) Taskbar.Restore();
     }
 
@@ -81,12 +81,25 @@ static class Hub
     static void Tick()
     {
         Taskbar.Enforce();
-        if (Opt.Shot != null && docks.All(d => !d.thread.IsAlive)) { app.Shutdown(); return; }
+        if (++ticks % 40 == 1) UpdateEco();
+        if (ticks == 60) GC.Collect(2, GCCollectionMode.Aggressive, true, true);      // devuelve la memoria usada al preparar los iconos
+        if (!Opt.Test && Cfg.CheckUpdates && ticks % 144000 == 130) _ = Updater.Check(true);      // a los 20 s y cada 6 h
+        if (!Opt.Test && ticks == 200) Updater.Clean();
+        if (Opt.Shot != null && docks.All(d => !d.thread.IsAlive)) { ui.InvokeShutdown(); return; }
         if (DateTime.Now < rebuildAt) return;
         rebuildAt = DateTime.MaxValue;
         if (!forceRebuild && Describe(Monitors()) == signature) return;
         forceRebuild = false; StopAll(); Build();
     }
+
+    // ------------------------------------------------------------ rendimiento
+    static int ticks; static volatile bool eco, weakGpu, slowSeen;
+    public static bool Eco => eco;
+    static readonly bool weakPc = Environment.ProcessorCount <= 4 || GC.GetGCMemoryInfo().TotalAvailableMemoryBytes < 8.6e9;
+    static bool BatterySaver { get { var s = new byte[12]; return Native.GetSystemPowerStatus(s) && s[3] == 1; } }
+    static void UpdateEco() => eco = Cfg.Performance switch { "high" => false, "low" => true, _ => weakPc || weakGpu && Environment.ProcessorCount <= 8 || slowSeen || BatterySaver };
+    public static void ReportGpu(bool weak, bool software) { weakGpu |= weak; slowSeen |= software; UpdateEco(); }
+    public static void ReportSlow() { slowSeen = true; UpdateEco(); }
 
     // ------------------------------------------------------------ ajustes compartidos
     static void Each(Action<Dock> a) { foreach (var (d, _) in docks) d.Post(() => a(d)); }
@@ -94,11 +107,12 @@ static class Hub
     /// <summary>Llamar tras modificar Cfg desde cualquier hilo.</summary>
     public static void Changed() => ui.BeginInvoke(() =>
     {
-        Each(d => d.ConfigChanged());
+        UpdateEco(); Each(d => d.ConfigChanged());
         saveTimer ??= new DispatcherTimer(TimeSpan.FromMilliseconds(400), DispatcherPriority.Background, (_, _) => { saveTimer.Stop(); Cfg.Save(); }, ui); saveTimer.Stop(); saveTimer.Start();
         settings?.Sync();
         if (Describe(Monitors()) != signature) RequestRebuild();
     });
+    public static void UpdateChanged() => ui.BeginInvoke(() => { Each(d => d.ConfigChanged()); settings?.Sync(); });
     public static void SetTaskbarHidden(bool hide) => ui.BeginInvoke(() =>
     {
         Cfg.HideWindowsTaskbar = hide; if (!Opt.Test) { if (hide) Taskbar.Hide(); else Taskbar.Restore(); }
@@ -116,7 +130,7 @@ static class Hub
         settings.Activate(); return settings;
     }
     public static void ShowSettings() => ui.BeginInvoke(() => OpenSettings());
-    public static void Quit() => ui.BeginInvoke(() => { Cfg.Save(); app.Shutdown(); });
+    public static void Quit() => ui.BeginInvoke(() => { Cfg.Save(); ui.InvokeShutdown(); });
 
     public static bool IsDark => Opt.Dark || !Opt.Light && (Cfg.Theme == "dark" || Cfg.Theme == "auto" && Convert.ToInt32(Microsoft.Win32.Registry.GetValue(@"HKEY_CURRENT_USER\Software\Microsoft\Windows\CurrentVersion\Themes\Personalize", "AppsUseLightTheme", 1) ?? 1) == 0);
 }

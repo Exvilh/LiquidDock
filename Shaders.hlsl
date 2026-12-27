@@ -39,8 +39,9 @@ float4 Blur(float2 uv, float2 dir)
     }
     return sum / w;
 }
-float4 PSBlurH(VSOut i) : SV_Target { return Blur(i.uv, float2(1.0 / View.x, 0)); }
-float4 PSBlurV(VSOut i) : SV_Target { return Blur(i.uv, float2(0, 1.0 / View.y)); }
+// Solo se procesa la zona que ocupa el vidrio: la coordenada sale del pixel, no del cuadro
+float4 PSBlurH(VSOut i) : SV_Target { return Blur(i.px / View.xy, float2(1.0 / View.x, 0)); }
+float4 PSBlurV(VSOut i) : SV_Target { return Blur(i.px / View.xy, float2(0, 1.0 / View.y)); }
 
 // ---------- Formas ----------
 // Esquina de curvatura continua (norma 2.35 en lugar de un circulo perfecto)
@@ -71,7 +72,7 @@ float sdShape(float2 p)
 }
 
 // ---------- Liquid Glass ----------
-float4 PSGlass(VSOut i) : SV_Target
+float4 Glass(VSOut i, uniform bool lite)
 {
     float s = View.w;
     float2 p = i.px;
@@ -86,14 +87,19 @@ float4 PSGlass(VSOut i) : SV_Target
     float alpha = 1;
     if (cov > 0)
     {
+        float depth = max(-d, 0);
+        float bezel = P1.y;
+        float2 g = 0, disp = 0;
+        float u = 0;
+        // El centro es plano: la optica del borde solo se calcula cerca del canto
+        [branch] if (depth < max(bezel, 22 * s))
+        {
         const float e = 1.0;
-        float2 g = float2(sdShape(p + float2(e, 0)) - sdShape(p - float2(e, 0)),
+        g = float2(sdShape(p + float2(e, 0)) - sdShape(p - float2(e, 0)),
                           sdShape(p + float2(0, e)) - sdShape(p - float2(0, e)));
         g = g / max(length(g), 1e-4);
 
-        float depth = max(-d, 0);
-        float bezel = P1.y;
-        float u = 1 - saturate(depth / bezel);
+        u = 1 - saturate(depth / bezel);
 
         // Perfil convexo tipo "squircle": altura y pendiente de la superficie
         float u4 = u * u * u * u;
@@ -103,10 +109,15 @@ float4 PSGlass(VSOut i) : SV_Target
         // Refraccion de Snell (indice 1.5) del rayo que mira la pantalla de frente
         float3 N = normalize(float3(g * slope, 1));
         float3 R = refract(float3(0, 0, -1), N, 1 / 1.5);
-        float2 disp = R.xy / max(-R.z, 0.25) * (0.35 + 0.65 * h) * P1.z;
+        disp = R.xy / max(-R.z, 0.25) * (0.35 + 0.65 * h) * P1.z;
+        }
 
         if (View.z > 0.5)
         {
+            if (lite)
+                col = Tex1.SampleLevel(Smp, (p + disp) / View.xy, 0).rgb;      // una lectura en lugar de seis
+            else
+            {
             // Dispersion cromatica: cada canal se desvia un poco distinto
             float2 uvR = (p + disp * 0.93) / View.xy;
             float2 uvG = (p + disp) / View.xy;
@@ -116,6 +127,7 @@ float4 PSGlass(VSOut i) : SV_Target
             // (donde la lente comprime mucho la imagen se usa la version suave para evitar dientes de sierra)
             float comp = smoothstep(0.30, 0.75, u);
             col = lerp(sharp, soft, saturate(P1.w + (1 - P1.w) * comp));
+            }
             float l = dot(col, float3(0.2126, 0.7152, 0.0722));
             col = saturate(lerp(l.xxx, col, P2.z));
             col = lerp(col, Tint.rgb, Tint.a);
@@ -137,6 +149,9 @@ float4 PSGlass(VSOut i) : SV_Target
     float a = cov * alpha;
     return float4(saturate(col) * a, a + sh * (1 - cov)) * P3.w;
 }
+
+float4 PSGlass(VSOut i) : SV_Target { return Glass(i, false); }
+float4 PSGlassLite(VSOut i) : SV_Target { return Glass(i, true); }
 
 // ---------- Imagen (iconos, textos) ----------
 float4 PSImage(VSOut i) : SV_Target { return Tex0.Sample(Smp, i.uv) * Color; }

@@ -4,7 +4,7 @@ using System.Text;
 
 namespace LiquidDock;
 
-enum Kind { App, Finder, Apps, Sep, Downloads, Trash }
+enum Kind { App, Finder, Apps, Sep, Update, Downloads, Trash }
 
 sealed class DockItem
 {
@@ -18,7 +18,7 @@ sealed class DockItem
 sealed class Row { public string Text; public Action Act; public bool Check, Sep, Off; }
 sealed class Poof { public Tex T; public float X, Y, Size; public double Start; }
 
-sealed class Options { public bool Test; public string Shot; public int Hover = -1, Menu = -1; public bool Dark, Light; public double Delay = 1.6; public bool Stats; public string Bg, SettingsShot, Pos; public bool Sim, All, Empty; public bool? AutoHide; public int Monitor = -1; }
+sealed class Options { public bool Test; public string Shot; public int Hover = -1, Menu = -1; public bool Dark, Light; public double Delay = 1.6; public bool Stats; public string Bg, SettingsShot, Pos, Perf; public bool Sim, All, Empty, Bench, Visible, Update; public bool? AutoHide; public int Monitor = -1; }
 
 sealed partial class Dock
 {
@@ -65,7 +65,9 @@ sealed partial class Dock
             it.Pin = p; it.Pinned = true; want.Add(it);
         }
         foreach (var i in items) if (i.Kind == Kind.App && !i.Removing && !want.Contains(i) && i.Wins.Count > 0) { i.Pinned = false; want.Add(i); }
-        Fixed(Kind.Sep, null, cfg.ShowDownloads || cfg.ShowTrash); Fixed(Kind.Downloads, "Descargas", cfg.ShowDownloads); Fixed(Kind.Trash, "Papelera", cfg.ShowTrash);
+        bool up = Updater.HasNew; Fixed(Kind.Sep, null, cfg.ShowDownloads || cfg.ShowTrash || up); Fixed(Kind.Update, null, up);
+        if (up) want.Find(i => i.Kind == Kind.Update).Name = UpdateLabel;
+        Fixed(Kind.Downloads, "Descargas", cfg.ShowDownloads); Fixed(Kind.Trash, "Papelera", cfg.ShowTrash);
         for (int k = 0; k < items.Count; k++) if (!want.Contains(items[k])) { items[k].Removing = true; items[k].Pinned = false; want.Insert(Math.Min(k, want.Count), items[k]); }
         if (items.Count > 0 && !want.SequenceEqual(items))
         {
@@ -75,6 +77,11 @@ sealed partial class Dock
         else if (items.Count == 0) items.AddRange(want);
         dirty = true;
     }
+    static string UpdateLabel => Updater.State switch
+    {
+        Updater.St.Downloading => $"Descargando… {Updater.Percent / 10 * 10} %", Updater.St.Installing => "Instalando…",
+        Updater.St.Failed => "No se pudo actualizar: reintentar", _ => $"Actualizar a la versión {Updater.New}"
+    };
     public void ConfigChanged()
     {
         if (drag != null) return;
@@ -93,14 +100,14 @@ sealed partial class Dock
         // Ventana visible: solo dibuja, el ratón la atraviesa
         vis = Native.CreateWindowExW(0x00200000 | 0x08000000 | 0x80 | 0x8 | 0x80000 | 0x20, "LiquidDock", "LiquidDock", 0x80000000, ox, oy, W, H, 0, 0, inst, 0);
         Native.SetLayeredWindowAttributes(vis, 0, 255, 2);
-        Native.SetWindowDisplayAffinity(vis, 0x11);        // la captura ve lo que hay detrás del vidrio, no el propio dock
+        if (!opt.Visible) Native.SetWindowDisplayAffinity(vis, 0x11);        // la captura ve lo que hay detrás del vidrio, no el propio dock
         // Ventana de entrada: prácticamente invisible, recibe clics
         inp = Native.CreateWindowExW(0x08000000 | 0x80 | 0x8 | 0x80000, "LiquidDock", "LiquidDock entrada", 0x80000000, ox, oy, 10, 2, 0, 0, inst, 0);
         Native.SetLayeredWindowAttributes(inp, 0, 1, 2);
         Native.SetWindowDisplayAffinity(inp, 0x11);
         Native.DragAcceptFiles(inp, true); Native.RegisterShellHookWindow(inp); Native.SetTimer(inp, 1, 120, 0);
 
-        CreateHost(); r = new Renderer(); r.Attach(vis, mon, W, H, ox - mr.L, oy - mr.T, S);
+        CreateHost(); r = new Renderer(); r.Attach(vis, mon, W, H, ox - mr.L, oy - mr.T, S); r.FullBackdrop = opt.Shot != null || opt.Sim; Hub.ReportGpu(r.Weak, r.Software); r.Eco = Hub.Eco; visOff = false;
         if (opt.Bg != null) { using var bg = new System.Drawing.Bitmap(opt.Bg); r.SetTestBackdrop(bg); }
         foreach (var i in items) LoadIcon(i);
         ComputeInset(); Layout(); AppBar(); Refresh(); inRect = default; dirty = true; shown = true;
@@ -147,6 +154,7 @@ sealed partial class Dock
             {
                 case Kind.Finder: using (var s = Src(Path.Combine(win, "explorer.exe"))) a = Icons.Bake(s); break;
                 case Kind.Apps: using (var s = Icons.AppsIcon()) a = Icons.Bake(s); break;
+                case Kind.Update: using (var s = Icons.UpdateIcon()) a = Icons.Bake(s); break;
                 case Kind.Downloads: using (var s = Src(DownloadsPath)) a = Icons.Bake(s, false); break;
                 case Kind.Trash:
                     using (var s = Icons.FromResource(@"%SystemRoot%\System32\imageres.dll,-55")) a = Icons.Bake(s, false);
@@ -178,29 +186,35 @@ sealed partial class Dock
             while (post.TryDequeue(out var a)) a();
             now = clock.Elapsed.TotalSeconds;
             if (reattach && now >= reattachAt) { reattach = false; CloseMenu(true); Detach(); Attach(mon); }
+            if (opt.Bench) dirty = true;
             if (opt.Shot != null) SimulateInput(now - start);
 
-            bool frame = shown && (dirty || InActive() || Animating);
+            bool anim = Animating; r.Eco = Hub.Eco; r.Busy = anim || opt.Bench;
+            bool frame = shown && (dirty || InActive() || anim);
             if (frame)
             {
-                float dt = (float)Math.Clamp(now - last, 0.001, 0.05); last = now; dirty = false;
-                Update(dt); Render(); frames++;
+                float dt = (float)Math.Clamp(now - last, 0.001, 0.05); dirty = false;
+                Pace(now - last); last = now; Update(dt); if (visOff) { Thread.Sleep(8); continue; } Render(); frames++;
                 if (opt.Shot != null && now - start > opt.Delay) { r.SaveShot(opt.Shot); quit = true; }
                 if (!r.End()) throw new InvalidOperationException("Dispositivo gráfico perdido");
             }
             else
             {
                 Native.MsgWaitForMultipleObjectsEx(1, new[] { r.Wake.SafeWaitHandle.DangerousGetHandle() }, 500, 0x4FF, 4);
-                last = clock.Elapsed.TotalSeconds - 0.008;
+                last = clock.Elapsed.TotalSeconds - 0.008; run = 0;
             }
             if (opt.Stats && now > statAt)
             {
                 double cpu = System.Diagnostics.Process.GetCurrentProcess().TotalProcessorTime.TotalSeconds;
-                File.AppendAllText(Path.Combine(Config.Dir, $"stats{index}.txt"), $"fps={frames - f0} capturas={r.CapturedFrames - c0} despertadas={r.WokenFrames} cpu={(cpu - cpu0) * 100:0.0}% oculto={forceHidden} anim={Animating} items={items.Count}\n");
+                File.AppendAllText(Path.Combine(Config.Dir, $"stats{index}.txt"), $"fps={frames - f0} capturas={r.CapturedFrames - c0} despertadas={r.WokenFrames} cpu={(cpu - cpu0) * 100:0.0}% eco={r.Eco} oculto={forceHidden} anim={Animating} items={items.Count}\n");
                 f0 = frames; c0 = r.CapturedFrames; cpu0 = cpu; statAt = now + 1;
             }
         }
     }
+    // Si las animaciones no llegan a ~36 fps de forma sostenida, el equipo pasa solo al modo ahorro
+    int run; double slow; bool visOff;
+    void Pace(double dt) { if (++run < 4) { slow = 0; return; } slow = slow * .95 + dt * .05; if (run > 90 && slow > .028) { run = 0; Hub.ReportSlow(); } }
+
     long lastWoken; bool InActive() { long w = r.WokenFrames; bool c = w != lastWoken; lastWoken = w; return c; }
 
     static bool Near(float a, float b, float e = 0.004f) => Math.Abs(a - b) < e;
@@ -226,6 +240,7 @@ sealed partial class Dock
     void Cursor()
     {
         if (opt.Shot != null || opt.Sim) return;
+        if (opt.Bench) { (mx, my, _, _) = Box(Len / 2 + (barR - barL) * .42f * MathF.Sin((float)now * 1.6f), inset + Gap + T * .5f, 0, 0); return; }     // barrido continuo del cursor
         Native.GetCursorPos(out var p); mx = p.X - ox; my = p.Y - oy;
     }
 
@@ -252,6 +267,13 @@ sealed partial class Dock
         }
         labelA = To(labelA, LabelTarget, 24, dt);
         PlaceInput();
+        // Escondido del todo: ni captura, ni dibuja, ni ocupa sitio en la composición de Windows
+        bool off = !forceHidden && hideT > 0.99f && HideTarget == 1;
+        if (off != visOff && !forceHidden)
+        {
+            visOff = off; r.PauseCapture(off);
+            if (off) Native.ShowWindow(vis, 0); else Native.SetWindowPos(vis, -1, 0, 0, 0, 0, 0x53);
+        }
         if (forceHidden && hideT > 0.99f && shown) { shown = false; Native.ShowWindow(vis, 0); Native.ShowWindow(inp, 0); r.PauseCapture(true); }
     }
 
@@ -326,6 +348,7 @@ sealed partial class Dock
         {
             case Kind.Finder: m.Add(new() { Text = "Nueva ventana del Explorador", Act = () => Apps.Launch("explorer.exe") }); break;
             case Kind.Apps: m.Add(new() { Text = "Abrir Inicio", Act = StartMenu }); m.Add(new() { Text = "Configuración de Windows", Act = () => Apps.Launch("ms-settings:") }); break;
+            case Kind.Update: m.Add(new() { Text = UpdateLabel, Off = Updater.Working, Act = () => _ = Updater.Install() }); m.Add(new() { Text = "Ajustes del Dock…", Act = Hub.ShowSettings }); break;
             case Kind.Downloads: m.Add(new() { Text = "Abrir «Descargas»", Act = () => Apps.Launch(DownloadsPath) }); break;
             case Kind.Trash:
                 m.Add(new() { Text = "Abrir", Act = () => Apps.Launch("shell:RecycleBinFolder") });
@@ -374,6 +397,7 @@ sealed partial class Dock
         switch (it.Kind)
         {
             case Kind.Apps: StartMenu(); return;
+            case Kind.Update: if (!Updater.Working) { if (cfg.Bounce) it.BounceStart = now; _ = Task.Run(Updater.Install); } return;
             case Kind.Downloads: Apps.Launch(DownloadsPath); return;
             case Kind.Trash: Apps.Launch("shell:RecycleBinFolder"); return;
             case Kind.Finder when it.Wins.Count == 0: Apps.Launch("explorer.exe"); return;
@@ -486,7 +510,7 @@ sealed partial class Dock
         if (full != forceHidden && opt.Shot == null)
         {
             forceHidden = full; dirty = true; if (full) CloseMenu(true);
-            else if (!shown) { shown = true; r.PauseCapture(false); Native.ShowWindow(vis, 8); Native.ShowWindow(inp, 8); inRect = default; }
+            else if (!shown) { shown = true; visOff = false; r.PauseCapture(false); Native.ShowWindow(vis, 8); Native.ShowWindow(inp, 8); inRect = default; }
         }
     }
     void QueryTrash()
@@ -501,7 +525,7 @@ sealed partial class Dock
         tick++;
         if (now > appBarAt) { appBarAt = double.MaxValue; AppBar(); }
         if (tick % 2 == 0 && cfg.AutoHide) Cover();
-        if (tick % 8 == 1) { Refresh(); bool d = Dark; if (d != dark) { dark = d; dirty = true; } if (shown && tick % 40 == 1) { Native.SetWindowPos(vis, -1, 0, 0, 0, 0, 0x13); if (cards != null) Native.SetWindowPos(host, -1, 0, 0, 0, 0, 0x13); } }
+        if (tick % 8 == 1) { Refresh(); bool d = Dark; if (d != dark) { dark = d; dirty = true; } if (shown && !visOff && tick % 40 == 1) { Native.SetWindowPos(vis, -1, 0, 0, 0, 0, 0x13); if (cards != null) Native.SetWindowPos(host, -1, 0, 0, 0, 0, 0x13); } }
         if (tick % 30 == 1) Icons.Queue(QueryTrash);
         if (hovered) dirty = true;
         if (menu != null && !menuClosing && !opt.Sim)

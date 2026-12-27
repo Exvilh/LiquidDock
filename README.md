@@ -10,7 +10,13 @@ Un dock para Windows 11 inspirado en el de macOS, con vidrio *Liquid Glass* que 
 - **Miniaturas en vivo** al hacer clic en una app con varias ventanas.
 - **Arrastrar** iconos para ordenarlos o quitarlos, y el separador para cambiar el tamaño.
 - **Ocultación automática** que mantiene el dock visible mientras ninguna ventana lo tape.
+- **Rendimiento** Automático, Calidad o Ahorro. Automático pasa a Ahorro en equipos modestos, con ahorro de batería o si las animaciones no van fluidas.
+- **Actualizaciones**: cuando hay una versión nueva aparece un icono en el dock; un clic la descarga, la verifica y la instala. Si no arrancara, vuelve la anterior.
 - **Ajustes del Dock**: clic derecho en el separador, o abrir el programa otra vez.
+
+## Instalar
+
+Descarga `LiquidDock.exe` de la [última versión](https://github.com/Exvilh/LiquidDock/releases/latest) y ábrelo. Necesita Windows 11 de 64 bits y el [runtime de escritorio de .NET 10](https://dotnet.microsoft.com/download/dotnet/10.0). El programa no está firmado, así que Windows puede mostrar un aviso la primera vez.
 
 ## Compilar
 
@@ -28,6 +34,8 @@ El resultado es `publicado\LiquidDock.exe`, que necesita el runtime de escritori
 - Se abre al iniciar sesión (clave `Run` del usuario). Se desactiva en los ajustes.
 - Guarda la configuración y una copia del programa en `%USERPROFILE%\.liquiddock`.
 
+Para saber si hay versiones nuevas consulta la API pública de GitHub, sin enviar datos del equipo. Se puede desactivar en los ajustes.
+
 El dock no aparece en capturas ni grabaciones de pantalla: se excluye de ellas para poder ver lo que hay detrás del vidrio. La captura solo se usa para dibujar y no sale del equipo.
 
 ## Código
@@ -41,6 +49,7 @@ El dock no aparece en capturas ni grabaciones de pantalla: se excluye de ellas p
 | `Renderer.cs`, `Shaders.hlsl` | Direct3D 11, captura y vidrio |
 | `Icons.cs` | Iconos con forma redondeada |
 | `Apps.cs`, `Taskbar.cs` | Ventanas abiertas y barra de Windows |
+| `Updater.cs` | Actualización desde GitHub |
 | `SettingsWindow.xaml` | Ventana de ajustes |
 
 Proyecto independiente, sin relación con Apple. macOS es una marca de Apple Inc.

@@ -28,6 +28,8 @@ public sealed class Config
     public bool MinimizeOnClick { get; set; } = false;
     public bool Tinted { get; set; } = false;           // vidrio transparente / tintado
     public string Theme { get; set; } = "auto";         // auto | light | dark
+    public string Performance { get; set; } = "auto";  // auto | high | low
+    public bool CheckUpdates { get; set; } = true;
     public List<Pin> Pins { get; set; }
 
     public static readonly string Dir = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), ".liquiddock");
