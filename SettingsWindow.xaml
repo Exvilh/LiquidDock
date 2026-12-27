@@ -1,0 +1,101 @@
+<Window x:Class="LiquidDock.SettingsWindow" xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation" xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        Title="Ajustes del Dock" Width="600" Height="780" MinWidth="520" MinHeight="420" WindowStartupLocation="CenterScreen"
+        FontFamily="Segoe UI Variable Text, Segoe UI" FontSize="13" Background="{DynamicResource Bg}" Foreground="{DynamicResource Ink}"
+        UseLayoutRounding="True" TextOptions.TextFormattingMode="Ideal">
+  <WindowChrome.WindowChrome><WindowChrome CaptionHeight="52" ResizeBorderThickness="6" GlassFrameThickness="0,0,0,1" UseAeroCaptionButtons="False"/></WindowChrome.WindowChrome>
+  <Window.Resources>
+    <SolidColorBrush x:Key="Accent" Color="#007AFF"/>
+    <Style x:Key="Light" TargetType="Button">
+      <Setter Property="Width" Value="13"/><Setter Property="Height" Value="13"/><Setter Property="Margin" Value="0,0,8,0"/><Setter Property="Focusable" Value="False"/>
+      <Setter Property="WindowChrome.IsHitTestVisibleInChrome" Value="True"/>
+      <Setter Property="Template"><Setter.Value><ControlTemplate TargetType="Button">
+        <Grid><Ellipse Fill="{TemplateBinding Background}" Stroke="#22000000" StrokeThickness=".7"/>
+          <TextBlock x:Name="g" Text="{TemplateBinding Content}" FontSize="9" FontWeight="Bold" Foreground="#99000000" HorizontalAlignment="Center" VerticalAlignment="Center" Margin="0,-1.5,0,0" Opacity="0"/></Grid>
+        <ControlTemplate.Triggers><Trigger Property="IsMouseOver" Value="True"><Setter TargetName="g" Property="Opacity" Value="1"/></Trigger></ControlTemplate.Triggers>
+      </ControlTemplate></Setter.Value></Setter>
+    </Style>
+    <Style x:Key="PushBtn" TargetType="Button">
+      <Setter Property="Foreground" Value="{DynamicResource Ink}"/><Setter Property="Padding" Value="12,4"/>
+      <Setter Property="Template"><Setter.Value><ControlTemplate TargetType="Button">
+        <Border x:Name="b" CornerRadius="7" Background="{DynamicResource Push}" Padding="{TemplateBinding Padding}"><ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center"/></Border>
+        <ControlTemplate.Triggers><Trigger Property="IsMouseOver" Value="True"><Setter TargetName="b" Property="Background" Value="{DynamicResource PushHot}"/></Trigger>
+          <Trigger Property="IsKeyboardFocused" Value="True"><Setter TargetName="b" Property="BorderBrush" Value="{StaticResource Accent}"/><Setter TargetName="b" Property="BorderThickness" Value="1.5"/></Trigger><Trigger Property="IsEnabled" Value="False"><Setter Property="Opacity" Value=".4"/></Trigger></ControlTemplate.Triggers>
+      </ControlTemplate></Setter.Value></Setter>
+    </Style>
+    <Style x:Key="Switch" TargetType="CheckBox">
+      <Setter Property="Template"><Setter.Value><ControlTemplate TargetType="CheckBox">
+        <Border x:Name="t" Width="40" Height="23" CornerRadius="11.5" Background="{DynamicResource Track}">
+          <Border x:Name="k" Width="19" Height="19" CornerRadius="9.5" Background="White" HorizontalAlignment="Left" Margin="2,0,0,0">
+            <Border.RenderTransform><TranslateTransform x:Name="x"/></Border.RenderTransform>
+            <Border.Effect><DropShadowEffect BlurRadius="4" ShadowDepth="1" Opacity=".28"/></Border.Effect></Border>
+        </Border>
+        <ControlTemplate.Triggers>
+          <Trigger Property="IsChecked" Value="True"><Setter TargetName="t" Property="Background" Value="{StaticResource Accent}"/>
+            <Trigger.EnterActions><BeginStoryboard><Storyboard><DoubleAnimation Storyboard.TargetName="x" Storyboard.TargetProperty="X" To="17" Duration="0:0:.16"><DoubleAnimation.EasingFunction><CubicEase/></DoubleAnimation.EasingFunction></DoubleAnimation></Storyboard></BeginStoryboard></Trigger.EnterActions>
+            <Trigger.ExitActions><BeginStoryboard><Storyboard><DoubleAnimation Storyboard.TargetName="x" Storyboard.TargetProperty="X" To="0" Duration="0:0:.16"><DoubleAnimation.EasingFunction><CubicEase/></DoubleAnimation.EasingFunction></DoubleAnimation></Storyboard></BeginStoryboard></Trigger.ExitActions></Trigger>
+          <Trigger Property="IsEnabled" Value="False"><Setter Property="Opacity" Value=".4"/></Trigger>
+        </ControlTemplate.Triggers>
+      </ControlTemplate></Setter.Value></Setter>
+    </Style>
+    <Style x:Key="Segment" TargetType="RadioButton">
+      <Setter Property="Foreground" Value="{DynamicResource Ink}"/>
+      <Setter Property="Template"><Setter.Value><ControlTemplate TargetType="RadioButton">
+        <Border x:Name="b" CornerRadius="6" Padding="13,4" Background="Transparent"><ContentPresenter HorizontalAlignment="Center"/></Border>
+        <ControlTemplate.Triggers><Trigger Property="IsChecked" Value="True"><Setter TargetName="b" Property="Background" Value="{StaticResource Accent}"/><Setter Property="Foreground" Value="White"/></Trigger></ControlTemplate.Triggers>
+      </ControlTemplate></Setter.Value></Setter>
+    </Style>
+    <Style x:Key="Bar" TargetType="RepeatButton">
+      <Setter Property="Focusable" Value="False"/><Setter Property="Template"><Setter.Value><ControlTemplate TargetType="RepeatButton">
+        <Grid Background="Transparent"><Border Height="4" CornerRadius="2" Background="{TemplateBinding Background}"/></Grid></ControlTemplate></Setter.Value></Setter>
+    </Style>
+    <Style TargetType="Slider">
+      <Setter Property="IsMoveToPointEnabled" Value="True"/>
+      <Setter Property="Template"><Setter.Value><ControlTemplate TargetType="Slider">
+        <Track x:Name="PART_Track" Height="22">
+          <Track.DecreaseRepeatButton><RepeatButton Style="{StaticResource Bar}" Background="{StaticResource Accent}" Command="Slider.DecreaseLarge"/></Track.DecreaseRepeatButton>
+          <Track.IncreaseRepeatButton><RepeatButton Style="{StaticResource Bar}" Background="{DynamicResource Track}" Command="Slider.IncreaseLarge"/></Track.IncreaseRepeatButton>
+          <Track.Thumb><Thumb><Thumb.Template><ControlTemplate TargetType="Thumb"><Ellipse Width="20" Height="20" Fill="White" Stroke="#18000000"><Ellipse.Effect><DropShadowEffect BlurRadius="5" ShadowDepth="1" Opacity=".3"/></Ellipse.Effect></Ellipse></ControlTemplate></Thumb.Template></Thumb></Track.Thumb>
+        </Track>
+        <ControlTemplate.Triggers><Trigger Property="IsEnabled" Value="False"><Setter Property="Opacity" Value=".4"/></Trigger></ControlTemplate.Triggers>
+      </ControlTemplate></Setter.Value></Setter>
+    </Style>
+    <Style TargetType="ScrollBar">
+      <Setter Property="Width" Value="10"/><Setter Property="MinWidth" Value="10"/>
+      <Setter Property="Template"><Setter.Value><ControlTemplate TargetType="ScrollBar">
+        <Track x:Name="PART_Track" IsDirectionReversed="True"><Track.Thumb><Thumb><Thumb.Template><ControlTemplate TargetType="Thumb"><Border CornerRadius="3" Margin="2,3" Background="{DynamicResource Track}"/></ControlTemplate></Thumb.Template></Thumb></Track.Thumb></Track>
+      </ControlTemplate></Setter.Value></Setter>
+    </Style>
+  </Window.Resources>
+  <Grid>
+    <Grid.RowDefinitions><RowDefinition Height="52"/><RowDefinition/></Grid.RowDefinitions>
+    <StackPanel Orientation="Horizontal" Margin="20,0,0,0" VerticalAlignment="Center">
+      <Button Style="{StaticResource Light}" Background="#FF5F57" Content="×" Click="OnClose" ToolTip="Cerrar" AutomationProperties.Name="Cerrar"/>
+      <Button Style="{StaticResource Light}" Background="#FEBC2E" Content="–" Click="OnMin" ToolTip="Minimizar" AutomationProperties.Name="Minimizar"/>
+      <Button Style="{StaticResource Light}" Background="#28C840" Content="+" Click="OnMax" ToolTip="Ampliar" AutomationProperties.Name="Ampliar"/>
+      <TextBlock Text="Ajustes del Dock" FontSize="15" FontWeight="SemiBold" Margin="14,0,0,1" VerticalAlignment="Center"/>
+    </StackPanel>
+    <ScrollViewer Grid.Row="1" VerticalScrollBarVisibility="Auto" Focusable="False"><StackPanel x:Name="Page" Margin="22,2,22,24" MaxWidth="680"/></ScrollViewer>
+    <Grid x:Name="Sheet" Grid.RowSpan="2" Background="#66000000" Visibility="Collapsed">
+      <Border Background="{DynamicResource Bg}" CornerRadius="14" Margin="44,60,44,44" Padding="18" MaxWidth="560">
+        <Border.Effect><DropShadowEffect BlurRadius="30" ShadowDepth="6" Opacity=".4"/></Border.Effect>
+        <Grid>
+          <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/><RowDefinition/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
+          <TextBlock Text="Añadir una app al Dock" FontSize="15" FontWeight="SemiBold"/>
+          <Border Grid.Row="1" CornerRadius="8" Background="{DynamicResource Card}" BorderBrush="{DynamicResource Line}" BorderThickness="1" Margin="0,12" Padding="8,6">
+            <Grid><TextBlock x:Name="Hint" Text="Buscar" Foreground="{DynamicResource Sub}" IsHitTestVisible="False" Margin="2,0"/>
+              <TextBox x:Name="Search" Background="Transparent" BorderThickness="0" Foreground="{DynamicResource Ink}" CaretBrush="{DynamicResource Ink}" TextChanged="OnSearch" AutomationProperties.Name="Buscar app"/></Grid></Border>
+          <ListBox x:Name="AppList" Grid.Row="2" Background="Transparent" BorderThickness="0" Foreground="{DynamicResource Ink}" ScrollViewer.HorizontalScrollBarVisibility="Disabled" VirtualizingPanel.ScrollUnit="Pixel" SelectionChanged="OnPick" MouseDoubleClick="OnAdd">
+            <ListBox.ItemContainerStyle><Style TargetType="ListBoxItem"><Setter Property="Foreground" Value="{DynamicResource Ink}"/><Setter Property="Template"><Setter.Value><ControlTemplate TargetType="ListBoxItem">
+              <Border x:Name="b" CornerRadius="7" Padding="8,5" Background="Transparent"><ContentPresenter/></Border>
+              <ControlTemplate.Triggers><Trigger Property="IsSelected" Value="True"><Setter TargetName="b" Property="Background" Value="{StaticResource Accent}"/><Setter Property="Foreground" Value="White"/></Trigger></ControlTemplate.Triggers>
+            </ControlTemplate></Setter.Value></Setter></Style></ListBox.ItemContainerStyle>
+            <ListBox.ItemTemplate><DataTemplate><StackPanel Orientation="Horizontal"><Image Source="{Binding Icon}" Width="26" Height="26" RenderOptions.BitmapScalingMode="HighQuality"/><TextBlock Text="{Binding Name}" Margin="10,0" VerticalAlignment="Center"/></StackPanel></DataTemplate></ListBox.ItemTemplate>
+          </ListBox>
+          <StackPanel Grid.Row="3" Orientation="Horizontal" HorizontalAlignment="Right" Margin="0,12,0,0">
+            <Button Style="{StaticResource PushBtn}" Content="Cancelar" Click="OnCancel" Margin="0,0,8,0"/><Button x:Name="AddBtn" Style="{StaticResource PushBtn}" Content="Añadir" Click="OnAdd" IsEnabled="False"/>
+          </StackPanel>
+        </Grid>
+      </Border>
+    </Grid>
+  </Grid>
+</Window>
